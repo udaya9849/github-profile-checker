@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    name="description"
+    content="GitHub Profile First-Impression Checker — Analyze public GitHub profiles, repository metrics, language distribution, activity recency, and profile completeness using the live GitHub REST API."
+  />
+  <title>GitHub Profile First-Impression Checker</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- 1. Navigation Bar -->
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <a href="#top" class="brand" aria-label="GitHub Profile Checker home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M21 21l-4.35-4.35"></path>
+            <path d="M8.5 11l1.7 1.7L13.8 9"></path>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">ProfilePulse</span>
+          <span class="brand-tag">GitHub Checker</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Dashboard sections">
+        <a href="#profile-overview" class="nav-link">Overview</a>
+        <a href="#scoring-section" class="nav-link">Score</a>
+        <a href="#analytics-section" class="nav-link">Analytics</a>
+        <a href="#repositories-section" class="nav-link">Repositories</a>
+        <a href="#suggestions-section" class="nav-link">Suggestions</a>
+      </nav>
+
+      <div class="navbar-status">
+        <div
+          id="rate-limit-badge"
+          class="rate-limit-badge"
+          title="Unauthenticated GitHub REST API rate limit status"
+          aria-live="polite"
+        >
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="rate-limit-text">API Quota: 60/hr unauth</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- 2. Hero Section & 3. GitHub Username Search -->
+    <section id="top" class="hero-section">
+      <div class="container hero-container">
+        <div class="hero-badge">
+          <span class="badge-dot" aria-hidden="true"></span>
+          <span>Live GitHub REST API &bull; Client-Side Analytics</span>
+        </div>
+
+        <h1 class="hero-title">
+          Evaluate your GitHub profile's
+          <span class="gradient-text">first impression</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          Inspect public profile completeness, repository documentation, star impact,
+          language distribution, and 90-day activity using real-time GitHub data—no
+          login or tokens required.
+        </p>
+
+        <!-- Search Form -->
+        <section class="search-card" aria-labelledby="search-heading">
+          <h2 id="search-heading" class="visually-hidden">Search GitHub Username</h2>
+          <form id="search-form" class="search-form" novalidate>
+            <label for="username-input" class="visually-hidden">GitHub username</label>
+            <div class="search-input-wrap">
+              <span class="search-prefix" aria-hidden="true">@</span>
+              <input
+                id="username-input"
+                name="username"
+                type="text"
+                class="search-input"
+                placeholder="Enter a GitHub username (e.g., gaearon)"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="39"
+                required
+                aria-describedby="input-feedback"
+              />
+              <button
+                id="clear-input-btn"
+                type="button"
+                class="clear-btn"
+                aria-label="Clear username input"
+                hidden
+              >
+                &times;
+              </button>
+            </div>
+            <button id="analyze-btn" type="submit" class="btn-primary">
+              <span class="btn-label">Analyze Profile</span>
+              <span class="btn-spinner" aria-hidden="true" hidden></span>
+            </button>
+          </form>
+
+          <p id="input-feedback" class="input-feedback" aria-live="polite"></p>
+
+          <div class="sample-users" aria-label="Sample GitHub usernames">
+            <span class="sample-label">Try real profiles:</span>
+            <button type="button" class="sample-chip" data-username="torvalds">torvalds</button>
+            <button type="button" class="sample-chip" data-username="gaearon">gaearon</button>
+            <button type="button" class="sample-chip" data-username="sindresorhus">sindresorhus</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Dynamic Status Regions -->
+    <section class="container status-region" aria-label="Analysis status">
+      <!-- Empty / Ready State (No fabricated data) -->
+      <div id="empty-state" class="state-card empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </div>
+        <h2 class="state-title">Enter any public GitHub username to begin</h2>
+        <p class="state-description">
+          Every metric, chart, and recommendation is computed live from GitHub's public REST API.
+          We never display placeholder or simulated profile results.
+        </p>
+      </div>
+
+      <!-- Loading State -->
+      <div id="loading-state" class="state-card loading-state" aria-live="polite" hidden>
+        <div class="loading-header">
+          <div class="pulse-loader" aria-hidden="true"></div>
+          <div>
+            <h2 id="loading-title" class="state-title">Fetching GitHub profile&hellip;</h2>
+            <p id="loading-progress" class="state-description">
+              Connecting to the GitHub REST API and retrieving public repositories.
+            </p>
+          </div>
+          <button id="cancel-request-btn" type="button" class="btn-secondary btn-sm">
+            Cancel
+          </button>
+        </div>
+        <div class="skeleton-grid" aria-hidden="true">
+          <div class="skeleton-card skeleton-wide"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+        </div>
+      </div>
+
+      <!-- Error State -->
+      <div id="error-state" class="state-card error-state" role="alert" hidden>
+        <div class="error-icon" aria-hidden="true">!</div>
+        <div class="error-content">
+          <h2 id="error-title" class="state-title">Unable to complete analysis</h2>
+          <p id="error-message" class="state-description"></p>
+          <p id="error-detail" class="error-detail" hidden></p>
+        </div>
+        <div class="error-actions">
+          <button id="retry-btn" type="button" class="btn-secondary">Try Again</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Analytics Dashboard (Hidden until valid API data arrives) -->
+    <div id="dashboard-results" class="container dashboard-results" hidden>
+      <!-- Analysis Coverage & Integrity Bar -->
+      <div class="analysis-meta-bar" aria-live="polite">
+        <div class="meta-bar-item">
+          <span class="meta-bar-label">Repositories Analyzed</span>
+          <strong id="analyzed-repos-count" class="meta-bar-value">0 / 0</strong>
+        </div>
+        <div class="meta-bar-item">
+          <span class="meta-bar-label">Scope</span>
+          <span id="analysis-scope-note" class="meta-bar-text">Public repositories via GitHub REST API</span>
+        </div>
+        <div class="meta-bar-item">
+          <span class="meta-bar-label">Last Checked</span>
+          <time id="analysis-timestamp" class="meta-bar-text"></time>
+        </div>
+      </div>
+
+      <!-- 4. Profile Overview -->
+      <section id="profile-overview" class="dashboard-section" aria-labelledby="profile-heading">
+        <div class="card profile-card">
+          <div class="profile-main">
+            <img
+              id="profile-avatar"
+              class="profile-avatar"
+              alt="GitHub user avatar"
+              width="96"
+              height="96"
+            />
+            <div class="profile-identity">
+              <div class="profile-name-row">
+                <h2 id="profile-heading" class="profile-name"></h2>
+                <a
+                  id="profile-username-link"
+                  class="profile-handle"
+                  href="#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                ></a>
+              </div>
+              <p id="profile-bio" class="profile-bio"></p>
+              <ul id="profile-meta-list" class="profile-meta-list" aria-label="Profile details">
+                <li class="meta-chip" id="meta-location-item">
+                  <span class="meta-chip-label">Location:</span>
+                  <span id="profile-location"></span>
+                </li>
+                <li class="meta-chip" id="meta-company-item">
+                  <span class="meta-chip-label">Company:</span>
+                  <span id="profile-company"></span>
+                </li>
+                <li class="meta-chip" id="meta-website-item">
+                  <span class="meta-chip-label">Website:</span>
+                  <a
+                    id="profile-website-link"
+                    href="#"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  ></a>
+                  <span id="profile-website-missing" hidden>Not provided</span>
+                </li>
+                <li class="meta-chip" id="meta-joined-item">
+                  <span class="meta-chip-label">Joined:</span>
+                  <time id="profile-joined"></time>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="profile-side-actions">
+            <a
+              id="visit-github-btn"
+              class="btn-secondary"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open on GitHub &#8599;
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Statistics Cards -->
+      <section id="stats-section" class="dashboard-section" aria-labelledby="stats-heading">
+        <h2 id="stats-heading" class="section-heading">Key Profile Metrics</h2>
+        <div class="stats-grid">
+          <article class="card stat-card">
+            <span class="stat-label">Public Repositories</span>
+            <strong id="stat-public-repos" class="stat-value">0</strong>
+            <span id="stat-repos-sub" class="stat-subtext">0 analyzed</span>
+          </article>
+
+          <article class="card stat-card">
+            <span class="stat-label">Total Stars Received</span>
+            <strong id="stat-total-stars" class="stat-value accent-purple">0</strong>
+            <span id="stat-stars-sub" class="stat-subtext">Across analyzed repositories</span>
+          </article>
+
+          <article class="card stat-card">
+            <span class="stat-label">Total Forks</span>
+            <strong id="stat-total-forks" class="stat-value accent-green">0</strong>
+            <span id="stat-forks-sub" class="stat-subtext">Community repository copies</span>
+          </article>
+
+          <article class="card stat-card">
+            <span class="stat-label">Followers</span>
+            <strong id="stat-followers" class="stat-value">0</strong>
+            <span id="stat-following-sub" class="stat-subtext">0 following</span>
+          </article>
+        </div>
+      </section>
+
+      <!-- 6. Profile Completeness Score & 7. Score Breakdown -->
+      <section id="scoring-section" class="dashboard-section" aria-labelledby="scoring-heading">
+        <div class="section-header-row">
+          <div>
+            <h2 id="scoring-heading" class="section-heading">Profile Completeness Score</h2>
+            <p class="section-subheading">
+              Weighted 100-point rubric calculated strictly from public GitHub API fields.
+            </p>
+          </div>
+        </div>
+
+        <div class="scoring-grid">
+          <!-- 6. Overall Score Card -->
+          <article class="card score-overview-card">
+            <div class="score-gauge-wrap">
+              <svg
+                id="score-gauge-svg"
+                class="score-gauge"
+                viewBox="0 0 160 160"
+                role="img"
+                aria-labelledby="score-gauge-title"
+              >
+                <title id="score-gauge-title">Profile completeness score out of 100</title>
+                <defs>
+                  <linearGradient id="scoreRingGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#8b5cf6" />
+                    <stop offset="100%" stop-color="#10b981" />
+                  </linearGradient>
+                </defs>
+                <circle class="gauge-track" cx="80" cy="80" r="64"></circle>
+                <circle
+                  id="score-gauge-arc"
+                  class="gauge-progress"
+                  cx="80"
+                  cy="80"
+                  r="64"
+                  stroke="url(#scoreRingGradient)"
+                ></circle>
+              </svg>
+              <div class="score-gauge-center">
+                <strong id="overall-score-value" class="score-number">0</strong>
+                <span class="score-denominator">/ 100</span>
+              </div>
+            </div>
+
+            <div class="score-summary-text">
+              <span id="score-tier-badge" class="tier-badge">Evaluating</span>
+              <p id="score-calculation-summary" class="score-formula-note"></p>
+            </div>
+
+            <aside class="disclaimer-box" aria-label="Scoring disclaimer">
+              <strong>Disclaimer:</strong> This is an independently designed profile completeness
+              score. It is not an official GitHub rating and does not measure programming ability.
+            </aside>
+          </article>
+
+          <!-- 7. Six-Category Score Breakdown -->
+          <article class="card score-breakdown-card">
+            <h3 class="card-title">Category Breakdown</h3>
+            <ul id="score-breakdown-list" class="breakdown-list"></ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- 8. Analytics & Charts (Language Distribution, Top 5 Stars, Recent Activity) -->
+      <section id="analytics-section" class="dashboard-section" aria-labelledby="analytics-heading">
+        <div class="section-header-row">
+          <div>
+            <h2 id="analytics-heading" class="section-heading">Repository Analytics</h2>
+            <p class="section-subheading">
+              Visualizations generated from retrieved public repositories.
+            </p>
+          </div>
+        </div>
+
+        <div class="analytics-grid">
+          <!-- Language Distribution -->
+          <article class="card analytics-card">
+            <div class="card-header-inline">
+              <h3 class="card-title">Programming Language Distribution</h3>
+              <span class="card-badge" id="language-count-badge">0 languages</span>
+            </div>
+            <p class="card-caption">
+              Calculated from each repository's primary language field.
+            </p>
+            <div id="language-bar-container" class="language-stacked-bar" role="img" aria-label="Language distribution bar"></div>
+            <ul id="language-distribution-list" class="language-legend"></ul>
+          </article>
+
+          <!-- Top 5 Repository Stars Chart -->
+          <article class="card analytics-card">
+            <div class="card-header-inline">
+              <h3 class="card-title">Top 5 Repositories by Stars</h3>
+              <span class="card-badge">SVG Chart</span>
+            </div>
+            <p class="card-caption">
+              Highest-starred public repositories for this account.
+            </p>
+            <div id="top-stars-chart-wrap" class="top-stars-chart-wrap">
+              <svg
+                id="top-stars-svg"
+                class="top-stars-svg"
+                role="img"
+                aria-label="Bar chart of top five repositories by star count"
+              ></svg>
+              <p id="top-stars-empty" class="chart-empty-note" hidden>
+                No starred repositories available to chart.
+              </p>
+            </div>
+          </article>
+
+          <!-- Recent Activity Indicators -->
+          <article class="card analytics-card analytics-card-full">
+            <div class="card-header-inline">
+              <h3 class="card-title">Recent Activity Indicators (Last 90 Days)</h3>
+              <span id="activity-status-pill" class="card-badge">0% active</span>
+            </div>
+            <div id="activity-indicators-grid" class="activity-grid">
+              <div class="activity-metric">
+                <span class="activity-metric-label">Active Repos (&#8804; 90 days)</span>
+                <strong id="activity-active-count" class="activity-metric-value accent-green">0</strong>
+              </div>
+              <div class="activity-metric">
+                <span class="activity-metric-label">Older Repos (&gt; 90 days)</span>
+                <strong id="activity-older-count" class="activity-metric-value">0</strong>
+              </div>
+              <div class="activity-metric">
+                <span class="activity-metric-label">Latest Repository Update</span>
+                <strong id="activity-latest-date" class="activity-metric-value">&mdash;</strong>
+              </div>
+              <div class="activity-metric activity-bar-cell">
+                <div class="activity-bar-header">
+                  <span>90-Day Update Ratio</span>
+                  <span id="activity-ratio-text">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div id="activity-ratio-fill" class="progress-fill progress-fill-green"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 9. Popular Repositories & 10. Recently Updated Repositories -->
+      <section id="repositories-section" class="dashboard-section" aria-labelledby="repos-heading">
+        <h2 id="repos-heading" class="visually-hidden">Repositories</h2>
+        <div class="repos-columns">
+          <!-- 9. Popular Repositories -->
+          <div class="repo-column">
+            <div class="column-header">
+              <h3 class="section-heading">Popular Repositories</h3>
+              <span class="column-subtitle">Top 5 by star count</span>
+            </div>
+            <div id="popular-repos-list" class="repo-list"></div>
+          </div>
+
+          <!-- 10. Recently Updated Repositories -->
+          <div class="repo-column">
+            <div class="column-header">
+              <h3 class="section-heading">Recently Updated</h3>
+              <span class="column-subtitle">5 most recent updates</span>
+            </div>
+            <div id="recent-repos-list" class="repo-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 11. Profile Improvement Suggestions -->
+      <section id="suggestions-section" class="dashboard-section" aria-labelledby="suggestions-heading">
+        <div class="section-header-row">
+          <div>
+            <h2 id="suggestions-heading" class="section-heading">Profile Improvement Suggestions</h2>
+            <p class="section-subheading">
+              Prioritized, dynamic recommendations derived directly from the fetched GitHub data.
+            </p>
+          </div>
+        </div>
+        <ul id="suggestions-list" class="suggestions-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <!-- 12. Footer -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>GitHub Profile First-Impression Checker</strong>
+        <p class="footer-note">
+          Built with semantic HTML5, CSS3, and Vanilla ES6+ using the public GitHub REST API.
+          Scores reflect profile completeness only and are not an official GitHub metric.
+        </p>
+      </div>
+      <div class="footer-links">
+        <a href="#top" class="footer-link">Back to top &uarr;</a>
+        <a
+          href="https://docs.github.com/en/rest"
+          class="footer-link"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub REST API Docs &#8599;
+        </a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
