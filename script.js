@@ -1,10 +1,8 @@
 /**
  * GitHub Profile First-Impression Checker
- * Phase 4: GitHub REST API Integration, Link-header Pagination, Rate-Limit Handling,
- * Request Cancellation (AbortController), Partial Failure Protection, and Safe DOM Rendering.
- *
- * Note: Scoring Engine (Phase 5), Recommendation Engine (Phase 6), and
- * Charts/Visualizations (Phase 7) will be added in subsequent phases.
+ * Phases 4–7: GitHub REST API Integration, Link-header Pagination, Rate-Limit Handling,
+ * Request Cancellation (AbortController), Partial Failure Protection,
+ * 100-Point Profile Scoring Engine, Dynamic Recommendation Engine, and SVG/CSS Charts.
  */
 
 (function () {
@@ -13,6 +11,9 @@
   const API_BASE = "https://api.github.com";
   const REPOS_PER_PAGE = 100;
   const MAX_PAGINATION_PAGES = 30; // Safeguard: caps pagination at 3,000 public repositories
+  const RECENT_WINDOW_DAYS = 90;
+  const SCORE_GAUGE_CIRCUMFERENCE = 2 * Math.PI * 64; // r=64 in index.html (~402.12)
+  const SVG_NS = "http://www.w3.org/2000/svg";
   const USERNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/;
 
   const LANGUAGE_COLORS = {
@@ -34,7 +35,24 @@
     Shell: "#89e051",
     Dart: "#00b4ab",
     Vue: "#41b883",
+    SCSS: "#c6538c",
+    Jupyter: "#da5b0b",
+    "Jupyter Notebook": "#da5b0b",
+    Lua: "#000080",
+    Makefile: "#427819",
+    Unspecified: "#52525b",
+    Other: "#71717a",
   };
+
+  const FALLBACK_CHART_PALETTE = [
+    "#8b5cf6",
+    "#10b981",
+    "#3b82f6",
+    "#f59e0b",
+    "#ec4899",
+    "#06b6d4",
+    "#a855f7",
+  ];
 
   // DOM References
   const dom = {
@@ -87,8 +105,27 @@
     statFollowingSub: document.getElementById("stat-following-sub"),
 
     scoringSection: document.getElementById("scoring-section"),
+    scoreGaugeArc: document.getElementById("score-gauge-arc"),
+    overallScoreValue: document.getElementById("overall-score-value"),
+    scoreTierBadge: document.getElementById("score-tier-badge"),
+    scoreCalculationSummary: document.getElementById("score-calculation-summary"),
+    scoreBreakdownList: document.getElementById("score-breakdown-list"),
+
     analyticsSection: document.getElementById("analytics-section"),
+    languageCountBadge: document.getElementById("language-count-badge"),
+    languageBarContainer: document.getElementById("language-bar-container"),
+    languageDistributionList: document.getElementById("language-distribution-list"),
+    topStarsSvg: document.getElementById("top-stars-svg"),
+    topStarsEmpty: document.getElementById("top-stars-empty"),
+    activityStatusPill: document.getElementById("activity-status-pill"),
+    activityActiveCount: document.getElementById("activity-active-count"),
+    activityOlderCount: document.getElementById("activity-older-count"),
+    activityLatestDate: document.getElementById("activity-latest-date"),
+    activityRatioText: document.getElementById("activity-ratio-text"),
+    activityRatioFill: document.getElementById("activity-ratio-fill"),
+
     suggestionsSection: document.getElementById("suggestions-section"),
+    suggestionsList: document.getElementById("suggestions-list"),
 
     popularReposList: document.getElementById("popular-repos-list"),
     recentReposList: document.getElementById("recent-repos-list"),
