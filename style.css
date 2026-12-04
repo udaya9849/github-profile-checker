@@ -945,6 +945,12 @@ input {
   border-color: rgba(245, 158, 11, 0.4);
 }
 
+.tier-badge.tier-poor {
+  background: var(--accent-red-soft);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
 .score-formula-note {
   margin: 0.65rem 0 0;
   font-size: 0.86rem;

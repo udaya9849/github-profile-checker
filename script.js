@@ -124,6 +124,13 @@
     activityRatioText: document.getElementById("activity-ratio-text"),
     activityRatioFill: document.getElementById("activity-ratio-fill"),
 
+    descriptionsStatusPill: document.getElementById("descriptions-status-pill"),
+    descriptionsWithCount: document.getElementById("descriptions-with-count"),
+    descriptionsMissingCount: document.getElementById("descriptions-missing-count"),
+    descriptionsTotalCount: document.getElementById("descriptions-total-count"),
+    descriptionsRatioText: document.getElementById("descriptions-ratio-text"),
+    descriptionsRatioFill: document.getElementById("descriptions-ratio-fill"),
+
     suggestionsSection: document.getElementById("suggestions-section"),
     suggestionsList: document.getElementById("suggestions-list"),
 
@@ -511,7 +518,383 @@
   }
 
   /* --------------------------------------------------------------------------
-     5. Safe DOM Rendering & UI State Transitions
+     5. Profile Scoring Engine (Phase 5) & Analytics (Phase 7)
+     -------------------------------------------------------------------------- */
+
+  function classifyScoreTier(score) {
+    if (score >= 85) return { label: "Excellent", className: "tier-strong" };
+    if (score >= 70) return { label: "Very Good", className: "tier-strong" };
+    if (score >= 55) return { label: "Good", className: "" };
+    if (score >= 35) return { label: "Fair", className: "tier-needs-work" };
+    return { label: "Needs Improvement", className: "tier-poor" };
+  }
+
+  function formatCategoryPoints(points) {
+    const rounded = Math.round(points * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  }
+
+  function analyzeProfile(profile, repos, nowMs = Date.now()) {
+    const safeProfile = profile && typeof profile === "object" ? profile : {};
+    const safeRepos = Array.isArray(repos) ? repos : [];
+    const totalRepos = safeRepos.length;
+
+    // 1. Profile Completeness (20 pts: 4 pts each)
+    const fieldChecks = [
+      { label: "Name", present: Boolean(safeProfile.name && String(safeProfile.name).trim()) },
+      { label: "Avatar", present: Boolean(sanitizeExternalUrl(safeProfile.avatar_url)) },
+      { label: "Location", present: Boolean(safeProfile.location && String(safeProfile.location).trim()) },
+      { label: "Website", present: Boolean(sanitizeExternalUrl(safeProfile.blog, true)) },
+      { label: "Company", present: Boolean(safeProfile.company && String(safeProfile.company).trim()) },
+    ];
+    const presentFields = fieldChecks.filter((f) => f.present).map((f) => f.label);
+    const missingFields = fieldChecks.filter((f) => !f.present).map((f) => f.label);
+    const completenessPoints = presentFields.length * 4;
+    const completenessDetail =
+      missingFields.length === 0
+        ? "All 5 profile fields present (20/20 pts)."
+        : `Awarded ${completenessPoints}/20 (${presentFields.length ? presentFields.join(", ") : "none"}). Missed ${(20 - completenessPoints)} pts: missing ${missingFields.join(", ")}.`;
+
+    // 2. Bio Availability (10 pts)
+    const hasBio = Boolean(safeProfile.bio && String(safeProfile.bio).trim());
+    const bioPoints = hasBio ? 10 : 0;
+    const bioDetail = hasBio
+      ? "Awarded 10/10: Public bio is filled out."
+      : "Awarded 0/10: Missing bio (missed 10 pts).";
+
+    // 3. Repository Count (15 pts)
+    let repoCountPoints = 0;
+    if (totalRepos >= 6) repoCountPoints = 15;
+    else if (totalRepos >= 3) repoCountPoints = 10;
+    else if (totalRepos >= 1) repoCountPoints = 5;
+    const repoCountDetail =
+      totalRepos >= 6
+        ? `Awarded 15/15: ${formatNumber(totalRepos)} public repositories (6+ threshold met).`
+        : totalRepos === 0
+          ? "Awarded 0/15: 0 public repositories found (missed 15 pts)."
+          : `Awarded ${repoCountPoints}/15 for ${totalRepos} public repositor${totalRepos === 1 ? "y" : "ies"} (missed ${15 - repoCountPoints} pts; 6+ earns full 15).`;
+
+    // 4. Stars Received (15 pts) & Aggregate Counts
+    let totalStars = 0;
+    let totalForks = 0;
+    let reposWithDescription = 0;
+    let activeRepos90d = 0;
+    let forkedReposCount = 0;
+    let latestUpdatedMs = null;
+    const ninetyDaysMs = RECENT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+    for (const repo of safeRepos) {
+      totalStars += Math.max(0, Number(repo.stargazers_count) || 0);
+      totalForks += Math.max(0, Number(repo.forks_count) || 0);
+      if (repo.fork) forkedReposCount += 1;
+
+      if (repo.description && String(repo.description).trim()) {
+        reposWithDescription += 1;
+      }
+
+      if (repo.updated_at) {
+        const updatedMs = Date.parse(repo.updated_at);
+        if (!Number.isNaN(updatedMs)) {
+          if (latestUpdatedMs === null || updatedMs > latestUpdatedMs) {
+            latestUpdatedMs = updatedMs;
+          }
+          if (nowMs - updatedMs <= ninetyDaysMs) {
+            activeRepos90d += 1;
+          }
+        }
+      }
+    }
+
+    let starsPoints = 0;
+    if (totalStars >= 100) starsPoints = 15;
+    else if (totalStars >= 50) starsPoints = 12;
+    else if (totalStars >= 20) starsPoints = 9;
+    else if (totalStars >= 5) starsPoints = 6;
+    else if (totalStars >= 1) starsPoints = 3;
+
+    const starsDetail =
+      starsPoints === 15
+        ? `Awarded 15/15: ${formatNumber(totalStars)} total stars received (100+ tier).`
+        : totalStars === 0
+          ? "Awarded 0/15: 0 stars across public repositories (missed 15 pts)."
+          : `Awarded ${starsPoints}/15 for ${formatNumber(totalStars)} total stars (missed ${15 - starsPoints} pts; 100+ earns full 15).`;
+
+    // 5. Repository Descriptions (15 pts, zero-repo safe)
+    const descriptionRatio = totalRepos > 0 ? reposWithDescription / totalRepos : 0;
+    const descriptionCoveragePct = Math.round(descriptionRatio * 100);
+    const descriptionPoints = totalRepos > 0 ? descriptionRatio * 15 : 0;
+    const reposWithoutDescription = totalRepos - reposWithDescription;
+    const descriptionDetail =
+      totalRepos === 0
+        ? "Awarded 0/15: No public repositories to evaluate descriptions."
+        : reposWithoutDescription === 0
+          ? `Awarded 15/15: 100% (${formatNumber(reposWithDescription)}/${formatNumber(totalRepos)}) of repositories have descriptions.`
+          : `Awarded ${formatCategoryPoints(descriptionPoints)}/15: ${descriptionCoveragePct}% (${formatNumber(reposWithDescription)}/${formatNumber(totalRepos)}) documented. Missed ${formatCategoryPoints(15 - descriptionPoints)} pts (${formatNumber(reposWithoutDescription)} missing descriptions).`;
+
+    // 6. Recent Activity within 90 Days (25 pts, zero-repo safe)
+    const activityRatio = totalRepos > 0 ? activeRepos90d / totalRepos : 0;
+    const activityRatioPct = Math.round(activityRatio * 100);
+    const activityPoints = totalRepos > 0 ? activityRatio * 25 : 0;
+    const olderRepos90d = totalRepos - activeRepos90d;
+    const activityDetail =
+      totalRepos === 0
+        ? "Awarded 0/25: No public repositories to evaluate recent updates."
+        : activeRepos90d === totalRepos
+          ? `Awarded 25/25: 100% (${formatNumber(activeRepos90d)}/${formatNumber(totalRepos)}) updated in the last ${RECENT_WINDOW_DAYS} days.`
+          : `Awarded ${formatCategoryPoints(activityPoints)}/25: ${activityRatioPct}% (${formatNumber(activeRepos90d)}/${formatNumber(totalRepos)}) updated within ${RECENT_WINDOW_DAYS} days. Missed ${formatCategoryPoints(25 - activityPoints)} pts.`;
+
+    const categories = [
+      {
+        id: "profile-completeness",
+        label: "Profile Completeness",
+        points: completenessPoints,
+        maxPoints: 20,
+        detail: completenessDetail,
+      },
+      {
+        id: "bio",
+        label: "Bio Availability",
+        points: bioPoints,
+        maxPoints: 10,
+        detail: bioDetail,
+      },
+      {
+        id: "repo-count",
+        label: "Repository Count",
+        points: repoCountPoints,
+        maxPoints: 15,
+        detail: repoCountDetail,
+      },
+      {
+        id: "stars",
+        label: "Stars Received",
+        points: starsPoints,
+        maxPoints: 15,
+        detail: starsDetail,
+      },
+      {
+        id: "descriptions",
+        label: "Repository Descriptions",
+        points: descriptionPoints,
+        maxPoints: 15,
+        detail: descriptionDetail,
+      },
+      {
+        id: "recent-activity",
+        label: "Recent Activity (90 Days)",
+        points: activityPoints,
+        maxPoints: 25,
+        detail: activityDetail,
+      },
+    ];
+
+    const rawTotal = categories.reduce((sum, cat) => sum + cat.points, 0);
+    const totalScore = Math.min(100, Math.max(0, Math.round(rawTotal)));
+    const tier = classifyScoreTier(totalScore);
+
+    return {
+      totalScore,
+      rawTotal,
+      tier,
+      categories,
+      metrics: {
+        totalRepos,
+        totalStars,
+        totalForks,
+        reposWithDescription,
+        reposWithoutDescription,
+        descriptionCoveragePct,
+        activeRepos90d,
+        olderRepos90d,
+        activityRatioPct,
+        latestUpdatedIso: latestUpdatedMs !== null ? new Date(latestUpdatedMs).toISOString() : null,
+        hasBio,
+        hasWebsite: fieldChecks[3].present,
+        missingMetadataFields: fieldChecks.filter((f) => f.label !== "Website" && !f.present).map((f) => f.label),
+        forkedReposCount,
+      },
+    };
+  }
+
+  function computeLanguageDistribution(repos) {
+    const safeRepos = Array.isArray(repos) ? repos : [];
+    const total = safeRepos.length;
+    if (total === 0) {
+      return { distinctLanguages: 0, items: [] };
+    }
+
+    const counts = new Map();
+    const namedLanguages = new Set();
+
+    for (const repo of safeRepos) {
+      const rawLang = repo && typeof repo.language === "string" ? repo.language.trim() : "";
+      const label = rawLang || "Unspecified";
+      if (rawLang) namedLanguages.add(rawLang);
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+
+    const sorted = Array.from(counts.entries())
+      .map(([name, count]) => ({
+        name,
+        count,
+        percentage: (count / total) * 100,
+      }))
+      .sort((a, b) => {
+        if (a.name === "Unspecified" && b.name !== "Unspecified") return 1;
+        if (b.name === "Unspecified" && a.name !== "Unspecified") return -1;
+        return b.count - a.count;
+      });
+
+    let displayItems = sorted;
+    if (sorted.length > 8) {
+      const top = sorted.slice(0, 7);
+      const rest = sorted.slice(7);
+      const otherCount = rest.reduce((acc, item) => acc + item.count, 0);
+      displayItems = [
+        ...top,
+        {
+          name: "Other",
+          count: otherCount,
+          percentage: (otherCount / total) * 100,
+        },
+      ];
+    }
+
+    const coloredItems = displayItems.map((item, idx) => ({
+      ...item,
+      color: LANGUAGE_COLORS[item.name] || FALLBACK_CHART_PALETTE[idx % FALLBACK_CHART_PALETTE.length],
+    }));
+
+    return {
+      distinctLanguages: namedLanguages.size,
+      items: coloredItems,
+    };
+  }
+
+  /* --------------------------------------------------------------------------
+     6. Dynamic Recommendation Engine (Phase 6)
+     -------------------------------------------------------------------------- */
+
+  function generateRecommendations(profile, repos, analysis) {
+    const safeRepos = Array.isArray(repos) ? repos : [];
+    const m = analysis.metrics;
+    const recommendations = [];
+    const seenIds = new Set();
+
+    function addRec(id, priority, title, reason) {
+      if (seenIds.has(id)) return;
+      seenIds.add(id);
+      recommendations.push({ id, priority, title, reason });
+    }
+
+    if (!m.hasBio) {
+      addRec(
+        "missing-bio",
+        "High",
+        "Add a concise developer bio",
+        "Visitors scan your bio first to understand your focus areas and primary stack. Adding a clear bio immediately earns 10/10 in the Bio category."
+      );
+    }
+
+    if (m.totalRepos === 0) {
+      addRec(
+        "no-repositories",
+        "High",
+        "Publish public repositories to showcase your work",
+        "This profile currently has 0 public repositories. Sharing practical, documented projects lets reviewers inspect real code and increases Repo Count, Descriptions, and Activity scores."
+      );
+    } else if (m.totalRepos < 6) {
+      addRec(
+        "few-repositories",
+        "Medium",
+        "Expand your portfolio of public repositories",
+        `You currently have ${m.totalRepos} public repositor${m.totalRepos === 1 ? "y" : "ies"}. Publishing ${6 - m.totalRepos} more well-scoped project(s) unlocks the full 15/15 Repository Count score and demonstrates breadth.`
+      );
+    }
+
+    if (!m.hasWebsite) {
+      addRec(
+        "missing-website",
+        m.totalRepos === 0 ? "High" : "Medium",
+        "Add a portfolio, blog, or personal website link",
+        "A valid website URL connects visitors to live demos, writing, or case studies and adds 4 points to Profile Completeness."
+      );
+    }
+
+    if (m.missingMetadataFields.length > 0) {
+      addRec(
+        "missing-profile-fields",
+        m.missingMetadataFields.length >= 2 ? "Medium" : "Low",
+        `Complete missing profile fields (${m.missingMetadataFields.join(", ")})`,
+        `Adding ${m.missingMetadataFields.join(", ")} gives technical reviewers helpful context and recovers ${m.missingMetadataFields.length * 4} Profile Completeness points.`
+      );
+    }
+
+    if (m.totalRepos > 0 && m.reposWithoutDescription > 0) {
+      const sampleMissing = safeRepos
+        .filter((r) => !r.description || !String(r.description).trim())
+        .slice(0, 3)
+        .map((r) => r.name)
+        .filter(Boolean);
+      const sampleText = sampleMissing.length ? ` (e.g., ${sampleMissing.join(", ")})` : "";
+      addRec(
+        "missing-descriptions",
+        m.descriptionCoveragePct < 50 ? "High" : "Medium",
+        "Add one-line descriptions to undocumented repositories",
+        `${formatNumber(m.reposWithoutDescription)} of ${formatNumber(m.totalRepos)} analyzed repositories lack descriptions${sampleText}. Clear summaries help reviewers grasp what each project does before clicking.`
+      );
+    }
+
+    if (m.totalRepos > 0 && m.activeRepos90d === 0) {
+      addRec(
+        "inactive-repositories",
+        "High",
+        "Refresh or maintain existing repositories",
+        `None of your ${formatNumber(m.totalRepos)} public repositories were updated in the last ${RECENT_WINDOW_DAYS} days. Updating dependencies, READMEs, or ongoing work signals active maintenance (worth up to 25 points).`
+      );
+    } else if (m.totalRepos > 0 && m.activityRatioPct < 35) {
+      addRec(
+        "low-recent-activity",
+        "Medium",
+        "Increase recent maintenance across key projects",
+        `Only ${m.activityRatioPct}% (${formatNumber(m.activeRepos90d)}/${formatNumber(m.totalRepos)}) of repositories show updates in the last ${RECENT_WINDOW_DAYS} days. Archiving stale experiments or updating active repos improves your recency ratio.`
+      );
+    }
+
+    if (m.totalRepos > 0 && m.totalStars < 5) {
+      addRec(
+        "low-stars",
+        m.totalStars === 0 ? "Medium" : "Low",
+        "Improve project READMEs and visibility",
+        `Your repositories currently have ${m.totalStars} star(s). Adding clear setup steps, usage examples, and screenshots makes projects easier for other developers to discover and star.`
+      );
+    }
+
+    if (m.totalRepos >= 3 && m.forkedReposCount === m.totalRepos) {
+      addRec(
+        "all-forks",
+        "Medium",
+        "Highlight original standalone projects alongside forks",
+        "All analyzed public repositories are forks. Creating or publishing original repositories makes it easier for visitors to identify your own architecture and code."
+      );
+    }
+
+    if (recommendations.length === 0) {
+      addRec(
+        "maintain-excellence",
+        "Low",
+        "Keep pinned repositories and READMEs current",
+        "Your public profile fields, documentation coverage, and recent activity are already in great shape. Keep your top 6 pinned repositories aligned with your current focus."
+      );
+    }
+
+    const priorityRank = { High: 0, Medium: 1, Low: 2 };
+    recommendations.sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+    return recommendations;
+  }
+
+  /* --------------------------------------------------------------------------
+     7. Safe DOM Rendering, Charts (Phase 7) & UI State Transitions
      -------------------------------------------------------------------------- */
 
   function setBusyState(isBusy) {
@@ -735,15 +1118,335 @@
       "This account has no public repositories with recent activity."
     );
 
-    // Hide Phase 5–7 sections until implemented (never display uncomputed placeholder data)
-    if (dom.scoringSection) dom.scoringSection.hidden = true;
-    if (dom.analyticsSection) dom.analyticsSection.hidden = true;
-    if (dom.suggestionsSection) dom.suggestionsSection.hidden = true;
+    // Phases 5–7: Score, Recommendations, and Analytics Charts
+    const analysis = analyzeProfile(profile, repos);
+    const recommendations = generateRecommendations(profile, repos, analysis);
+
+    renderScoreSection(analysis);
+    renderLanguageDistribution(repos);
+    renderTopStarsChart(summary.popularRepos);
+    renderActivityAndDocumentation(analysis);
+    renderSuggestions(recommendations);
+
+    if (dom.scoringSection) dom.scoringSection.hidden = false;
+    if (dom.analyticsSection) dom.analyticsSection.hidden = false;
+    if (dom.suggestionsSection) dom.suggestionsSection.hidden = false;
 
     dom.emptyState.hidden = true;
     dom.loadingState.hidden = true;
     dom.errorState.hidden = true;
     dom.dashboardResults.hidden = false;
+  }
+
+  function renderScoreSection(analysis) {
+    const { totalScore, rawTotal, tier, categories } = analysis;
+
+    if (dom.overallScoreValue) {
+      dom.overallScoreValue.textContent = String(totalScore);
+    }
+
+    if (dom.scoreTierBadge) {
+      dom.scoreTierBadge.textContent = tier.label;
+      dom.scoreTierBadge.classList.remove("tier-strong", "tier-needs-work", "tier-poor");
+      if (tier.className) {
+        dom.scoreTierBadge.classList.add(tier.className);
+      }
+    }
+
+    if (dom.scoreCalculationSummary) {
+      const exactSum = formatCategoryPoints(rawTotal);
+      dom.scoreCalculationSummary.textContent =
+        exactSum === String(totalScore)
+          ? `Sum of 6 weighted categories: ${totalScore} / 100.`
+          : `Sum of 6 weighted categories: ${exactSum} / 100 (rounded to ${totalScore}).`;
+    }
+
+    if (dom.scoreGaugeArc) {
+      const targetOffset = SCORE_GAUGE_CIRCUMFERENCE * (1 - totalScore / 100);
+      dom.scoreGaugeArc.style.strokeDasharray = SCORE_GAUGE_CIRCUMFERENCE.toFixed(2);
+      if (typeof requestAnimationFrame === "function") {
+        dom.scoreGaugeArc.style.strokeDashoffset = SCORE_GAUGE_CIRCUMFERENCE.toFixed(2);
+        requestAnimationFrame(() => {
+          dom.scoreGaugeArc.style.strokeDashoffset = targetOffset.toFixed(2);
+        });
+      } else {
+        dom.scoreGaugeArc.style.strokeDashoffset = targetOffset.toFixed(2);
+      }
+    }
+
+    if (dom.scoreBreakdownList) {
+      dom.scoreBreakdownList.replaceChildren();
+      const fragment = document.createDocumentFragment();
+
+      for (const cat of categories) {
+        const li = document.createElement("li");
+        li.className = "breakdown-item";
+
+        const row = document.createElement("div");
+        row.className = "breakdown-row";
+
+        const label = document.createElement("span");
+        label.className = "breakdown-label";
+        label.textContent = cat.label;
+
+        const pts = document.createElement("span");
+        pts.className = "breakdown-points";
+        pts.textContent = `${formatCategoryPoints(cat.points)} / ${cat.maxPoints}`;
+
+        row.appendChild(label);
+        row.appendChild(pts);
+
+        const track = document.createElement("div");
+        track.className = "progress-track";
+
+        const fill = document.createElement("div");
+        fill.className = "progress-fill";
+        const pct = Math.min(100, Math.max(0, (cat.points / cat.maxPoints) * 100));
+        fill.style.width = `${pct.toFixed(1)}%`;
+        track.appendChild(fill);
+
+        const detail = document.createElement("span");
+        detail.className = "breakdown-detail";
+        detail.textContent = cat.detail;
+
+        li.appendChild(row);
+        li.appendChild(track);
+        li.appendChild(detail);
+        fragment.appendChild(li);
+      }
+
+      dom.scoreBreakdownList.appendChild(fragment);
+    }
+  }
+
+  function renderLanguageDistribution(repos) {
+    const { distinctLanguages, items } = computeLanguageDistribution(repos);
+
+    if (dom.languageCountBadge) {
+      dom.languageCountBadge.textContent = `${distinctLanguages} language${distinctLanguages === 1 ? "" : "s"}`;
+    }
+
+    if (dom.languageBarContainer) {
+      dom.languageBarContainer.replaceChildren();
+      for (const item of items) {
+        const seg = document.createElement("div");
+        seg.className = "language-bar-segment";
+        seg.style.width = `${item.percentage.toFixed(2)}%`;
+        seg.style.backgroundColor = item.color;
+        seg.title = `${item.name}: ${item.count} (${item.percentage.toFixed(1)}%)`;
+        dom.languageBarContainer.appendChild(seg);
+      }
+    }
+
+    if (dom.languageDistributionList) {
+      dom.languageDistributionList.replaceChildren();
+      if (items.length === 0) {
+        const emptyLi = document.createElement("li");
+        emptyLi.className = "language-stat";
+        emptyLi.textContent = "No public repositories available to compute language distribution.";
+        dom.languageDistributionList.appendChild(emptyLi);
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.className = "language-legend-item";
+
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "language-name-wrap";
+
+        const swatch = document.createElement("span");
+        swatch.className = "language-swatch";
+        swatch.style.backgroundColor = item.color;
+
+        const name = document.createElement("span");
+        name.className = "language-name";
+        name.textContent = item.name;
+
+        nameWrap.appendChild(swatch);
+        nameWrap.appendChild(name);
+
+        const stat = document.createElement("span");
+        stat.className = "language-stat";
+        stat.textContent = `${item.count} (${item.percentage.toFixed(1)}%)`;
+
+        li.appendChild(nameWrap);
+        li.appendChild(stat);
+        fragment.appendChild(li);
+      }
+      dom.languageDistributionList.appendChild(fragment);
+    }
+  }
+
+  function renderTopStarsChart(popularRepos) {
+    if (!dom.topStarsSvg || !dom.topStarsEmpty) return;
+    dom.topStarsSvg.replaceChildren();
+
+    const charted = (popularRepos || []).filter((r) => (Number(r.stargazers_count) || 0) > 0);
+    if (charted.length === 0) {
+      dom.topStarsSvg.hidden = true;
+      dom.topStarsEmpty.hidden = false;
+      return;
+    }
+
+    dom.topStarsSvg.hidden = false;
+    dom.topStarsEmpty.hidden = true;
+
+    const width = 540;
+    const rowHeight = 36;
+    const topPad = 10;
+    const height = topPad * 2 + charted.length * rowHeight;
+    const labelX = 148;
+    const barStartX = 160;
+    const maxBarWidth = 250;
+    const maxStars = Math.max(...charted.map((r) => Number(r.stargazers_count) || 0), 1);
+
+    dom.topStarsSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    const defs = document.createElementNS(SVG_NS, "defs");
+    const grad = document.createElementNS(SVG_NS, "linearGradient");
+    grad.setAttribute("id", "topStarsBarGrad");
+    grad.setAttribute("x1", "0%");
+    grad.setAttribute("y1", "0%");
+    grad.setAttribute("x2", "100%");
+    grad.setAttribute("y2", "0%");
+
+    const stop1 = document.createElementNS(SVG_NS, "stop");
+    stop1.setAttribute("offset", "0%");
+    stop1.setAttribute("stop-color", "#8b5cf6");
+    const stop2 = document.createElementNS(SVG_NS, "stop");
+    stop2.setAttribute("offset", "100%");
+    stop2.setAttribute("stop-color", "#10b981");
+    grad.appendChild(stop1);
+    grad.appendChild(stop2);
+    defs.appendChild(grad);
+    dom.topStarsSvg.appendChild(defs);
+
+    charted.forEach((repo, idx) => {
+      const stars = Number(repo.stargazers_count) || 0;
+      const y = topPad + idx * rowHeight;
+      const barWidth = Math.max(6, (stars / maxStars) * maxBarWidth);
+      const rawName = repo.name || "repo";
+      const shortName = rawName.length > 18 ? rawName.slice(0, 17) + "…" : rawName;
+
+      const label = document.createElementNS(SVG_NS, "text");
+      label.setAttribute("x", String(labelX));
+      label.setAttribute("y", String(y + 19));
+      label.setAttribute("text-anchor", "end");
+      label.setAttribute("fill", "#e4e4e7");
+      label.setAttribute("font-size", "12");
+      label.setAttribute("font-family", "var(--font-mono)");
+      label.textContent = shortName;
+
+      const track = document.createElementNS(SVG_NS, "rect");
+      track.setAttribute("x", String(barStartX));
+      track.setAttribute("y", String(y + 7));
+      track.setAttribute("width", String(maxBarWidth));
+      track.setAttribute("height", "16");
+      track.setAttribute("rx", "6");
+      track.setAttribute("fill", "rgba(255, 255, 255, 0.06)");
+
+      const bar = document.createElementNS(SVG_NS, "rect");
+      bar.setAttribute("x", String(barStartX));
+      bar.setAttribute("y", String(y + 7));
+      bar.setAttribute("width", barWidth.toFixed(1));
+      bar.setAttribute("height", "16");
+      bar.setAttribute("rx", "6");
+      bar.setAttribute("fill", "url(#topStarsBarGrad)");
+
+      const valueText = document.createElementNS(SVG_NS, "text");
+      valueText.setAttribute("x", String(barStartX + maxBarWidth + 10));
+      valueText.setAttribute("y", String(y + 19));
+      valueText.setAttribute("fill", "#a1a1aa");
+      valueText.setAttribute("font-size", "12");
+      valueText.setAttribute("font-family", "var(--font-mono)");
+      valueText.textContent = `★ ${formatNumber(stars)}`;
+
+      dom.topStarsSvg.appendChild(label);
+      dom.topStarsSvg.appendChild(track);
+      dom.topStarsSvg.appendChild(bar);
+      dom.topStarsSvg.appendChild(valueText);
+    });
+  }
+
+  function renderActivityAndDocumentation(analysis) {
+    const m = analysis.metrics;
+
+    if (dom.activityStatusPill) {
+      dom.activityStatusPill.textContent = `${m.activityRatioPct}% active`;
+    }
+    if (dom.activityActiveCount) {
+      dom.activityActiveCount.textContent = formatNumber(m.activeRepos90d);
+    }
+    if (dom.activityOlderCount) {
+      dom.activityOlderCount.textContent = formatNumber(m.olderRepos90d);
+    }
+    if (dom.activityLatestDate) {
+      dom.activityLatestDate.textContent = m.latestUpdatedIso
+        ? formatDate(m.latestUpdatedIso)
+        : "No updates";
+    }
+    if (dom.activityRatioText) {
+      dom.activityRatioText.textContent = `${m.activityRatioPct}%`;
+    }
+    if (dom.activityRatioFill) {
+      dom.activityRatioFill.style.width = `${m.activityRatioPct}%`;
+    }
+
+    if (dom.descriptionsStatusPill) {
+      dom.descriptionsStatusPill.textContent = `${m.descriptionCoveragePct}% documented`;
+    }
+    if (dom.descriptionsWithCount) {
+      dom.descriptionsWithCount.textContent = formatNumber(m.reposWithDescription);
+    }
+    if (dom.descriptionsMissingCount) {
+      dom.descriptionsMissingCount.textContent = formatNumber(m.reposWithoutDescription);
+    }
+    if (dom.descriptionsTotalCount) {
+      dom.descriptionsTotalCount.textContent = formatNumber(m.totalRepos);
+    }
+    if (dom.descriptionsRatioText) {
+      dom.descriptionsRatioText.textContent = `${m.descriptionCoveragePct}%`;
+    }
+    if (dom.descriptionsRatioFill) {
+      dom.descriptionsRatioFill.style.width = `${m.descriptionCoveragePct}%`;
+    }
+  }
+
+  function renderSuggestions(recommendations) {
+    if (!dom.suggestionsList) return;
+    dom.suggestionsList.replaceChildren();
+
+    const fragment = document.createDocumentFragment();
+    for (const rec of recommendations) {
+      const li = document.createElement("li");
+      li.className = "suggestion-card";
+
+      const header = document.createElement("div");
+      header.className = "suggestion-header";
+
+      const title = document.createElement("h3");
+      title.className = "suggestion-title";
+      title.textContent = rec.title;
+
+      const pill = document.createElement("span");
+      pill.className = `priority-pill priority-${rec.priority.toLowerCase()}`;
+      pill.textContent = rec.priority;
+
+      header.appendChild(title);
+      header.appendChild(pill);
+
+      const body = document.createElement("p");
+      body.className = "suggestion-body";
+      body.textContent = rec.reason;
+
+      li.appendChild(header);
+      li.appendChild(body);
+      fragment.appendChild(li);
+    }
+
+    dom.suggestionsList.appendChild(fragment);
   }
 
   /* --------------------------------------------------------------------------
@@ -893,7 +1596,18 @@
     });
   });
 
-  // Initialize clean Phase 4 UI state
+  // Expose pure analysis helpers for independent automated testing
+  globalThis.ProfileCheckerEngine = {
+    validateUsername,
+    sanitizeExternalUrl,
+    parseNextLink,
+    summarizeRepositories,
+    analyzeProfile,
+    computeLanguageDistribution,
+    generateRecommendations,
+  };
+
+  // Initialize UI state
   syncClearButton();
   renderRateLimitBadge();
   showEmptyState();

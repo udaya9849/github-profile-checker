@@ -339,8 +339,8 @@
             </div>
 
             <aside class="disclaimer-box" aria-label="Scoring disclaimer">
-              <strong>Disclaimer:</strong> This is an independently designed profile completeness
-              score. It is not an official GitHub rating and does not measure programming ability.
+              <strong>Disclaimer:</strong> This is a custom GitHub profile completeness score,
+              not an official GitHub rating or a measure of programming ability.
             </aside>
           </article>
 
@@ -425,6 +425,37 @@
                 </div>
                 <div class="progress-track">
                   <div id="activity-ratio-fill" class="progress-fill progress-fill-green"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Repository Descriptions Coverage -->
+          <article class="card analytics-card analytics-card-full">
+            <div class="card-header-inline">
+              <h3 class="card-title">Repository Descriptions Coverage</h3>
+              <span id="descriptions-status-pill" class="card-badge">0% documented</span>
+            </div>
+            <div class="activity-grid">
+              <div class="activity-metric">
+                <span class="activity-metric-label">With Description</span>
+                <strong id="descriptions-with-count" class="activity-metric-value accent-purple">0</strong>
+              </div>
+              <div class="activity-metric">
+                <span class="activity-metric-label">Missing Description</span>
+                <strong id="descriptions-missing-count" class="activity-metric-value">0</strong>
+              </div>
+              <div class="activity-metric">
+                <span class="activity-metric-label">Analyzed Total</span>
+                <strong id="descriptions-total-count" class="activity-metric-value">0</strong>
+              </div>
+              <div class="activity-metric activity-bar-cell">
+                <div class="activity-bar-header">
+                  <span>Documentation Coverage</span>
+                  <span id="descriptions-ratio-text">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div id="descriptions-ratio-fill" class="progress-fill"></div>
                 </div>
               </div>
             </div>
