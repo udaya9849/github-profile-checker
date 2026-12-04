@@ -11,6 +11,7 @@
   const API_BASE = "https://api.github.com";
   const REPOS_PER_PAGE = 100;
   const MAX_PAGINATION_PAGES = 30; // Safeguard: caps pagination at 3,000 public repositories
+  const CACHE_TTL_MS = 15 * 60 * 1000; // 15-minute in-memory response cache
   const RECENT_WINDOW_DAYS = 90;
   const SCORE_GAUGE_CIRCUMFERENCE = 2 * Math.PI * 64; // r=64 in index.html (~402.12)
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -138,11 +139,14 @@
     recentReposList: document.getElementById("recent-repos-list"),
   };
 
-  // Application State
+  // Application State & 15-Minute In-Memory Cache
+  const profileCache = new Map();
+
   const state = {
     activeController: null,
     activeUsername: null,
     lastAttemptedUsername: "",
+    apiRequestsSaved: 0,
     rateLimit: {
       limit: null,
       remaining: null,
@@ -250,20 +254,60 @@
 
   function renderRateLimitBadge() {
     if (!dom.rateLimitBadge || !dom.rateLimitText) return;
-    const { limit, remaining } = state.rateLimit;
+    const { limit, remaining, resetEpochSeconds } = state.rateLimit;
 
     dom.rateLimitBadge.classList.remove("is-low", "is-exhausted");
     if (remaining === null || limit === null) {
       dom.rateLimitText.textContent = "API Quota: 60/hr unauth";
+      dom.rateLimitBadge.title = "Unauthenticated GitHub REST API quota (60 requests/hour per IP)";
       return;
     }
 
-    dom.rateLimitText.textContent = `API Quota: ${remaining}/${limit}`;
+    const resetClock = resetEpochSeconds
+      ? new Date(resetEpochSeconds * 1000).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "";
+    const resetSuffix = resetClock ? ` • resets ${resetClock}` : "";
+
+    dom.rateLimitText.textContent = `Quota: ${remaining}/${limit}${resetSuffix}`;
+    dom.rateLimitBadge.title = resetClock
+      ? `${remaining} of ${limit} GitHub API requests remaining. Resets ${formatResetTime(resetEpochSeconds)}.`
+      : `${remaining} of ${limit} GitHub API requests remaining.`;
+
     if (remaining === 0) {
       dom.rateLimitBadge.classList.add("is-exhausted");
     } else if (remaining <= 10) {
       dom.rateLimitBadge.classList.add("is-low");
     }
+  }
+
+  function getCachedAnalysis(username, nowMs = Date.now()) {
+    const key = String(username || "").trim().toLowerCase();
+    if (!key || !profileCache.has(key)) return null;
+
+    const entry = profileCache.get(key);
+    if (nowMs >= entry.expiresAtMs) {
+      profileCache.delete(key);
+      return null;
+    }
+    return entry;
+  }
+
+  function setCachedAnalysis(username, profile, repos, pagesFetched, nowMs = Date.now()) {
+    const key = String(username || "").trim().toLowerCase();
+    if (!key) return;
+    const requestsUsed = 1 + pagesFetched;
+    profileCache.set(key, {
+      username: profile.login || username,
+      profile,
+      repos,
+      pagesFetched,
+      requestsUsed,
+      cachedAtMs: nowMs,
+      expiresAtMs: nowMs + CACHE_TTL_MS,
+    });
   }
 
   /**
@@ -445,6 +489,24 @@
           "Repository pagination safeguard reached",
           `Stopped after ${MAX_PAGINATION_PAGES} pages (${formatNumber(allRepos.length)} repositories). Partial results are withheld so metrics are never misleading.`,
           "Account requires more pages than the unauthenticated client safeguard allows."
+        );
+      }
+
+      if (state.rateLimit.remaining === 0) {
+        const resetHint = formatResetTime(state.rateLimit.resetEpochSeconds);
+        if (pagesFetched === 0) {
+          throw new GitHubApiError(
+            "RATE_LIMITED",
+            "GitHub API rate limit reached",
+            `Remaining unauthenticated API quota is 0. Quota resets ${resetHint}.`,
+            "Stopped before starting repository requests."
+          );
+        }
+        throw new GitHubApiError(
+          "PARTIAL_PAGINATION_FAILURE",
+          "Stopped pagination due to exhausted API quota",
+          `Stopped before page ${pagesFetched + 1} after fetching ${formatNumber(allRepos.length)} repositories because remaining GitHub API quota reached 0. Quota resets ${resetHint}.`,
+          "Partial results are withheld so star and fork totals are never misleading."
         );
       }
 
@@ -1043,24 +1105,37 @@
     container.appendChild(fragment);
   }
 
-  function renderProfileAndRepos(profile, repos, pagesFetched) {
+  function renderProfileAndRepos(profile, repos, pagesFetched, cacheInfo = null) {
     const summary = summarizeRepositories(repos);
     const reportedPublicRepos =
       typeof profile.public_repos === "number" ? profile.public_repos : repos.length;
 
     // Analysis Meta Bar
     dom.analyzedReposCount.textContent = `${formatNumber(repos.length)} / ${formatNumber(reportedPublicRepos)}`;
-    dom.analysisScopeNote.textContent =
-      pagesFetched > 0
-        ? `Fetched ${formatNumber(repos.length)} public repositories across ${pagesFetched} API page(s)`
-        : "Account has 0 public repositories";
-    const now = new Date();
-    dom.analysisTimestamp.dateTime = now.toISOString();
-    dom.analysisTimestamp.textContent = now.toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
+    if (cacheInfo && cacheInfo.fromCache) {
+      const savedCount = cacheInfo.requestsSaved || 1;
+      dom.analysisScopeNote.textContent = `Cached (${formatNumber(repos.length)} repos, ${savedCount} API call${savedCount === 1 ? "" : "s"} saved • expires in ${cacheInfo.minutesRemaining} min)`;
+      const cachedDate = new Date(cacheInfo.cachedAtMs || Date.now());
+      dom.analysisTimestamp.dateTime = cachedDate.toISOString();
+      dom.analysisTimestamp.textContent =
+        cachedDate.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }) + " (cached)";
+    } else {
+      dom.analysisScopeNote.textContent =
+        pagesFetched > 0
+          ? `Fetched ${formatNumber(repos.length)} public repositories across ${pagesFetched} API page(s)`
+          : "Account has 0 public repositories";
+      const now = new Date();
+      dom.analysisTimestamp.dateTime = now.toISOString();
+      dom.analysisTimestamp.textContent = now.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
 
     // Profile Overview
     const displayName = profile.name && profile.name.trim() ? profile.name.trim() : profile.login;
@@ -1478,6 +1553,27 @@
     const username = check.value;
     dom.inputFeedback.textContent = "";
 
+    // Reuse 15-minute in-memory cache for repeated analyses (saves 100% of API calls)
+    const cached = getCachedAnalysis(username);
+    if (cached) {
+      if (state.activeController) {
+        state.activeController.abort();
+        state.activeController = null;
+        state.activeUsername = null;
+        setBusyState(false);
+      }
+      state.lastAttemptedUsername = cached.username || username;
+      state.apiRequestsSaved += cached.requestsUsed;
+      const minutesRemaining = Math.max(1, Math.ceil((cached.expiresAtMs - Date.now()) / 60000));
+      renderProfileAndRepos(cached.profile, cached.repos, cached.pagesFetched, {
+        fromCache: true,
+        requestsSaved: cached.requestsUsed,
+        minutesRemaining,
+        cachedAtMs: cached.cachedAtMs,
+      });
+      return;
+    }
+
     // Prevent duplicate concurrent requests for the exact same username
     if (
       state.activeController &&
@@ -1485,6 +1581,26 @@
       state.activeUsername.toLowerCase() === username.toLowerCase()
     ) {
       return;
+    }
+
+    // Check known rate-limit state before starting requests; never retry exhausted 403s
+    if (state.rateLimit.remaining === 0) {
+      const resetMs = state.rateLimit.resetEpochSeconds
+        ? state.rateLimit.resetEpochSeconds * 1000
+        : null;
+      if (!resetMs || Date.now() < resetMs) {
+        const resetHint = formatResetTime(state.rateLimit.resetEpochSeconds);
+        state.lastAttemptedUsername = username;
+        showErrorState(
+          "GitHub API rate limit reached",
+          `Unauthenticated requests are capped at 60/hour per IP and 0 requests remain. Quota resets ${resetHint}.`,
+          "Blocked before sending a doomed request so quota is not retried automatically."
+        );
+        return;
+      }
+      // Hourly window elapsed: clear stale 0 remaining so a fresh attempt can proceed
+      state.rateLimit.remaining = null;
+      renderRateLimitBadge();
     }
 
     // Cancel any previous in-flight request for a different username
@@ -1521,6 +1637,11 @@
       );
 
       if (controller.signal.aborted) return;
+
+      setCachedAnalysis(username, profile, repos, pagesFetched);
+      if (profile.login && profile.login.toLowerCase() !== username.toLowerCase()) {
+        setCachedAnalysis(profile.login, profile, repos, pagesFetched);
+      }
 
       renderProfileAndRepos(profile, repos, pagesFetched);
     } catch (err) {
@@ -1674,6 +1795,15 @@
     analyzeProfile,
     computeLanguageDistribution,
     generateRecommendations,
+    getCacheStats: () => ({
+      entries: profileCache.size,
+      apiRequestsSaved: state.apiRequestsSaved,
+      ttlMs: CACHE_TTL_MS,
+    }),
+    clearCache: () => {
+      profileCache.clear();
+      state.apiRequestsSaved = 0;
+    },
   };
 
   // Initialize UI state
