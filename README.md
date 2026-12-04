@@ -19,7 +19,7 @@ A lightweight, zero-dependency client-side developer analytics dashboard that ev
   - Repository descriptions coverage ratio
   - Popular (top 5 stars) and recently updated (latest 5) repository cards
 - **Reliability & Security Safeguards**:
-  - 15-minute in-memory response cache for repeated username lookups (avoids redundant paginated fetches)
+  - 5-minute session-only in-memory response cache for repeated username lookups (cleared automatically on page reload or tab close; never persisted to browser storage)
   - `AbortController` request cancellation (cancels superseded searches and powers the Cancel button)
   - Duplicate concurrent request prevention
   - Rate-limit header tracking (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`)

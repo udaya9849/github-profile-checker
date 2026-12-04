@@ -11,7 +11,7 @@
   const API_BASE = "https://api.github.com";
   const REPOS_PER_PAGE = 100;
   const MAX_PAGINATION_PAGES = 30; // Safeguard: caps pagination at 3,000 public repositories
-  const CACHE_TTL_MS = 15 * 60 * 1000; // 15-minute in-memory response cache
+  const CACHE_TTL_MS = 5 * 60 * 1000; // 5-minute session-only in-memory cache
   const RECENT_WINDOW_DAYS = 90;
   const SCORE_GAUGE_CIRCUMFERENCE = 2 * Math.PI * 64; // r=64 in index.html (~402.12)
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -139,7 +139,7 @@
     recentReposList: document.getElementById("recent-repos-list"),
   };
 
-  // Application State & 15-Minute In-Memory Cache
+  // Application State & 5-Minute Session-Only In-Memory Cache
   const profileCache = new Map();
 
   const state = {
@@ -283,8 +283,12 @@
     }
   }
 
+  function normalizeCacheKey(username) {
+    return String(username || "").trim().replace(/^@+/, "").toLowerCase();
+  }
+
   function getCachedAnalysis(username, nowMs = Date.now()) {
-    const key = String(username || "").trim().toLowerCase();
+    const key = normalizeCacheKey(username);
     if (!key || !profileCache.has(key)) return null;
 
     const entry = profileCache.get(key);
@@ -296,7 +300,7 @@
   }
 
   function setCachedAnalysis(username, profile, repos, pagesFetched, nowMs = Date.now()) {
-    const key = String(username || "").trim().toLowerCase();
+    const key = normalizeCacheKey(username);
     if (!key) return;
     const requestsUsed = 1 + pagesFetched;
     profileCache.set(key, {
@@ -1114,7 +1118,7 @@
     dom.analyzedReposCount.textContent = `${formatNumber(repos.length)} / ${formatNumber(reportedPublicRepos)}`;
     if (cacheInfo && cacheInfo.fromCache) {
       const savedCount = cacheInfo.requestsSaved || 1;
-      dom.analysisScopeNote.textContent = `Cached (${formatNumber(repos.length)} repos, ${savedCount} API call${savedCount === 1 ? "" : "s"} saved • expires in ${cacheInfo.minutesRemaining} min)`;
+      dom.analysisScopeNote.textContent = `Loaded from temporary cache (${formatNumber(repos.length)} repos, ${savedCount} API call${savedCount === 1 ? "" : "s"} saved • expires in ${cacheInfo.minutesRemaining} min)`;
       const cachedDate = new Date(cacheInfo.cachedAtMs || Date.now());
       dom.analysisTimestamp.dateTime = cachedDate.toISOString();
       dom.analysisTimestamp.textContent =
@@ -1553,7 +1557,7 @@
     const username = check.value;
     dom.inputFeedback.textContent = "";
 
-    // Reuse 15-minute in-memory cache for repeated analyses (saves 100% of API calls)
+    // Reuse 5-minute session-only in-memory cache for repeated analyses (saves 100% of API calls)
     const cached = getCachedAnalysis(username);
     if (cached) {
       if (state.activeController) {
