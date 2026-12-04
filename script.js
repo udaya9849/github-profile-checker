@@ -191,6 +191,17 @@
     }
   }
 
+  function createFallbackAvatarDataUrl(label) {
+    const initial = String(label || "G")
+      .trim()
+      .replace(/^@+/, "")
+      .charAt(0)
+      .toUpperCase() || "G";
+    const safeInitial = /^[A-Z0-9]$/.test(initial) ? initial : "G";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96"><rect width="96" height="96" rx="48" fill="#18181f"/><circle cx="48" cy="48" r="46" fill="none" stroke="#8b5cf6" stroke-opacity="0.45" stroke-width="2"/><text x="48" y="56" text-anchor="middle" fill="#e4e4e7" font-family="system-ui,-apple-system,sans-serif" font-size="34" font-weight="700">${safeInitial}</text></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
   function formatNumber(value) {
     return Number(value || 0).toLocaleString("en-US");
   }
@@ -1052,16 +1063,18 @@
     });
 
     // Profile Overview
-    const safeAvatarUrl = sanitizeExternalUrl(profile.avatar_url);
-    if (safeAvatarUrl) {
-      dom.profileAvatar.src = safeAvatarUrl;
-      dom.profileAvatar.alt = `${profile.login}'s GitHub avatar`;
-    } else {
-      dom.profileAvatar.removeAttribute("src");
-      dom.profileAvatar.alt = "GitHub avatar unavailable";
-    }
-
     const displayName = profile.name && profile.name.trim() ? profile.name.trim() : profile.login;
+    const safeAvatarUrl = sanitizeExternalUrl(profile.avatar_url);
+    dom.profileAvatar.dataset.fallbackLabel = displayName || profile.login || "G";
+    if (safeAvatarUrl) {
+      dom.profileAvatar.dataset.fallbackApplied = "false";
+      dom.profileAvatar.alt = `${profile.login}'s GitHub avatar`;
+      dom.profileAvatar.src = safeAvatarUrl;
+    } else {
+      dom.profileAvatar.dataset.fallbackApplied = "true";
+      dom.profileAvatar.alt = `${profile.login}'s default avatar`;
+      dom.profileAvatar.src = createFallbackAvatarDataUrl(displayName || profile.login);
+    }
     dom.profileHeading.textContent = displayName;
 
     const safeProfileUrl = sanitizeExternalUrl(profile.html_url) || "#";
@@ -1136,6 +1149,7 @@
     dom.loadingState.hidden = true;
     dom.errorState.hidden = true;
     dom.dashboardResults.hidden = false;
+    setActiveNavLink("#profile-overview");
   }
 
   function renderScoreSection(analysis) {
@@ -1293,13 +1307,13 @@
     dom.topStarsSvg.hidden = false;
     dom.topStarsEmpty.hidden = true;
 
-    const width = 540;
-    const rowHeight = 36;
+    const width = 460;
+    const rowHeight = 38;
     const topPad = 10;
     const height = topPad * 2 + charted.length * rowHeight;
-    const labelX = 148;
-    const barStartX = 160;
-    const maxBarWidth = 250;
+    const labelX = 128;
+    const barStartX = 138;
+    const maxBarWidth = 216;
     const maxStars = Math.max(...charted.map((r) => Number(r.stargazers_count) || 0), 1);
 
     dom.topStarsSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -1328,14 +1342,14 @@
       const y = topPad + idx * rowHeight;
       const barWidth = Math.max(6, (stars / maxStars) * maxBarWidth);
       const rawName = repo.name || "repo";
-      const shortName = rawName.length > 18 ? rawName.slice(0, 17) + "…" : rawName;
+      const shortName = rawName.length > 15 ? rawName.slice(0, 14) + "…" : rawName;
 
       const label = document.createElementNS(SVG_NS, "text");
       label.setAttribute("x", String(labelX));
-      label.setAttribute("y", String(y + 19));
+      label.setAttribute("y", String(y + 20));
       label.setAttribute("text-anchor", "end");
       label.setAttribute("fill", "#e4e4e7");
-      label.setAttribute("font-size", "12");
+      label.setAttribute("font-size", "12.5");
       label.setAttribute("font-family", "var(--font-mono)");
       label.textContent = shortName;
 
@@ -1357,9 +1371,9 @@
 
       const valueText = document.createElementNS(SVG_NS, "text");
       valueText.setAttribute("x", String(barStartX + maxBarWidth + 10));
-      valueText.setAttribute("y", String(y + 19));
-      valueText.setAttribute("fill", "#a1a1aa");
-      valueText.setAttribute("font-size", "12");
+      valueText.setAttribute("y", String(y + 20));
+      valueText.setAttribute("fill", "#c4c4cc");
+      valueText.setAttribute("font-size", "12.5");
       valueText.setAttribute("font-family", "var(--font-mono)");
       valueText.textContent = `★ ${formatNumber(stars)}`;
 
@@ -1586,20 +1600,75 @@
     }
   });
 
+  function setActiveNavLink(hashTarget) {
+    dom.navLinks.forEach((link) => {
+      const isMatch = link.getAttribute("href") === hashTarget;
+      if (isMatch) {
+        link.classList.add("is-active");
+        link.setAttribute("aria-current", "true");
+      } else {
+        link.classList.remove("is-active");
+        link.removeAttribute("aria-current");
+      }
+    });
+  }
+
+  if (dom.profileAvatar) {
+    dom.profileAvatar.addEventListener("error", () => {
+      if (dom.profileAvatar.dataset.fallbackApplied === "true") return;
+      dom.profileAvatar.dataset.fallbackApplied = "true";
+      const label = dom.profileAvatar.dataset.fallbackLabel || "GitHub";
+      dom.profileAvatar.alt = `${label} fallback avatar`;
+      dom.profileAvatar.src = createFallbackAvatarDataUrl(label);
+    });
+  }
+
   dom.navLinks.forEach((link) => {
     link.addEventListener("click", (event) => {
       if (dom.dashboardResults.hidden) {
         event.preventDefault();
         dom.usernameInput.focus();
         dom.inputFeedback.textContent = "Analyze a GitHub username first to inspect dashboard sections.";
+        return;
+      }
+      const targetHash = link.getAttribute("href");
+      if (targetHash) {
+        setActiveNavLink(targetHash);
       }
     });
   });
+
+  if (typeof IntersectionObserver === "function") {
+    const trackedSections = [
+      document.getElementById("profile-overview"),
+      document.getElementById("scoring-section"),
+      document.getElementById("analytics-section"),
+      document.getElementById("repositories-section"),
+      document.getElementById("suggestions-section"),
+    ].filter(Boolean);
+
+    if (trackedSections.length > 0) {
+      const sectionObserver = new IntersectionObserver(
+        (entries) => {
+          if (dom.dashboardResults.hidden) return;
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              setActiveNavLink(`#${entry.target.id}`);
+              break;
+            }
+          }
+        },
+        { rootMargin: "-25% 0px -60% 0px", threshold: 0.01 }
+      );
+      trackedSections.forEach((sec) => sectionObserver.observe(sec));
+    }
+  }
 
   // Expose pure analysis helpers for independent automated testing
   globalThis.ProfileCheckerEngine = {
     validateUsername,
     sanitizeExternalUrl,
+    createFallbackAvatarDataUrl,
     parseNextLink,
     summarizeRepositories,
     analyzeProfile,
